@@ -10,7 +10,7 @@ Scenarios:
   6. MixedUser        — full realistic flow: browse, read news, occasionally post
 
 Run:
-  locust -f locustfile.py --host http://localhost:8189
+  locust -f locustfile.py --host http://localhost:8111
 """
 
 import random
@@ -19,13 +19,39 @@ from faker import Faker
 
 fake = Faker()
 
+AUTH_EMAIL = "admin@example.com"
+AUTH_PASSWORD = "admin"
+
+
+class AuthenticatedUser(HttpUser):
+    abstract = True
+
+    def on_start(self):
+        resp = self.client.post(
+            "/api/auth/login",
+            json={"email": AUTH_EMAIL, "password": AUTH_PASSWORD},
+            name="/api/auth/login",
+        )
+        if not resp.ok:
+            resp.failure(f"Login failed: {resp.status_code}")
+            return
+        body = resp.json()
+        token = (
+            body.get("token")
+            or body.get("accessToken")
+            or (body.get("payload") or {}).get("token")
+            or (body.get("data") or {}).get("token")
+        )
+        if token:
+            self.client.headers["Authorization"] = f"Bearer {token}"
+
 
 # ---------------------------------------------------------------------------
 # Scenario 1: BrowseUser
 # Simulates a passive reader navigating boards, threads, and individual posts.
 # High weight → largest share of virtual users.
 # ---------------------------------------------------------------------------
-class BrowseUser(HttpUser):
+class BrowseUser(AuthenticatedUser):
     wait_time = between(1, 3)
     weight = 4
 
@@ -75,11 +101,12 @@ class BrowseUser(HttpUser):
 # Scenario 2: ContentCreator
 # Creates boards, then threads, then replies — sequential content flow.
 # ---------------------------------------------------------------------------
-class ContentCreator(HttpUser):
+class ContentCreator(AuthenticatedUser):
     wait_time = between(2, 6)
     weight = 1
 
     def on_start(self):
+        super().on_start()
         self.board_id: int | None = None
         self.thread_id: int | None = None
         self.user_id = random.randint(1, 500)
@@ -149,7 +176,7 @@ class ContentCreator(HttpUser):
 # Scenario 3: NewsUser
 # Focuses on the news section — paginated listing and individual article reads.
 # ---------------------------------------------------------------------------
-class NewsUser(HttpUser):
+class NewsUser(AuthenticatedUser):
     wait_time = between(2, 5)
     weight = 2
 
@@ -186,11 +213,12 @@ class NewsUser(HttpUser):
 # Scenario 4: ForumPoster
 # Realistic forum session: lands on a board, reads threads, picks one, replies.
 # ---------------------------------------------------------------------------
-class ForumPoster(HttpUser):
+class ForumPoster(AuthenticatedUser):
     wait_time = between(2, 7)
     weight = 2
 
     def on_start(self):
+        super().on_start()
         self.author = fake.name()
         self.user_id = random.randint(1, 500)
         self.active_thread_ids: list[int] = []
@@ -267,7 +295,7 @@ class ForumPoster(HttpUser):
 # Scenario 5: DataSeeder
 # Hammers the factory/seed endpoints to test bulk data generation under load.
 # ---------------------------------------------------------------------------
-class DataSeeder(HttpUser):
+class DataSeeder(AuthenticatedUser):
     wait_time = between(3, 10)
     weight = 1
 
@@ -326,11 +354,12 @@ class DataSeeder(HttpUser):
 # Full realistic session: reads news, browses boards, reads threads,
 # and occasionally creates content. Represents the average logged-in user.
 # ---------------------------------------------------------------------------
-class MixedUser(HttpUser):
+class MixedUser(AuthenticatedUser):
     wait_time = between(1, 5)
     weight = 3
 
     def on_start(self):
+        super().on_start()
         self.author = fake.name()
         self.user_id = random.randint(1, 500)
         self.known_thread_ids: list[int] = []
